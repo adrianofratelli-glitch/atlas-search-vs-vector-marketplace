@@ -90,7 +90,7 @@ def run():
         check("drawer MQL sem segredo", not SECRET_RX.search(pre))
 
         # hostile input from the UI: only invisible characters
-        page.get_by_placeholder("Ex.: notebook gamer, adidass, samsumg…").fill("​​")
+        page.get_by_placeholder("Ex.: notebook gamer, adidass, samsumg…").fill("\u200b\u200b")
         btn = page.get_by_role("button", name="Buscar catálogo")
         if btn.is_enabled():
             r = wait_post(page, "/search", lambda: btn.click())

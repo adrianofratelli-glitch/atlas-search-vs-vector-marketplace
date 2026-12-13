@@ -63,10 +63,10 @@ class HostileSearchInputs(unittest.TestCase):
         self.assert_422("/similar", {"produto_id": "abc'; db.drop()"})
 
     def test_empty_and_invisible_queries_rejected(self):
-        for q in ("", "   ", "​‌‍", "‮⁦", "\t\n", "\x00\x01"):
+        for q in ("", "   ", "\u200b\u200c\u200d", "\u202e\u2066", "\t\n", "\x00\x01"):
             self.assert_422("/search", {"query": q})
             self.assert_422("/compare", {"query": q})
-        self.assert_422("/agent", {"message": "​ ​"})
+        self.assert_422("/agent", {"message": "\u200b \u200b"})
 
     def test_oversized_query_rejected(self):
         self.assert_422("/search", {"query": "a" * 501})
@@ -109,10 +109,10 @@ class UnicodeQueriesReachAtlasCleaned(unittest.TestCase):
 
         with mock.patch.object(atlas, "safe_aggregate", side_effect=fake), \
                 mock.patch.object(atlas, "search_filter_caps", return_value={}):
-            r = client.post("/search", json={"query": "  tênis​ 🏃‍♀️  corrida ‮ "})
+            r = client.post("/search", json={"query": "  tênis\u200b 🏃\u200d♀️  corrida \u202e "})
         self.assertEqual(r.status_code, 200)
         op = seen[0][0]["$search"]["compound"]["should"][0]["autocomplete"]["query"]
-        self.assertEqual(op, "tênis 🏃‍♀️ corrida".replace("‍", ""))
+        self.assertEqual(op, "tênis 🏃\u200d♀️ corrida".replace("\u200d", ""))
 
     def test_hostile_autocomplete_text_stays_a_literal_string(self):
         hostile = 'nome:* OR 1=1 {"$ne": null} \\" ) ( *'
