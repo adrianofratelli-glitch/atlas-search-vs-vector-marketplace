@@ -42,8 +42,8 @@ class RankFusionLexicalTieBreak(unittest.TestCase):
             executed.append((collection, pipeline))
             return [], None
 
-        with mock.patch.object(atlas, "get_search_indexes", return_value=indexes), \
-                mock.patch.object(atlas, "safe_aggregate", side_effect=fake_aggregate):
+        with mock.patch.object(atlas.indices, "get_search_indexes", return_value=indexes), \
+                mock.patch.object(atlas.conexao, "safe_aggregate", side_effect=fake_aggregate):
             res = atlas.hybrid_native("relógio para treino de corrida", limit=10)
         return res, executed
 
@@ -81,9 +81,9 @@ class RankFusionLexicalTieBreak(unittest.TestCase):
         self.assertIs(res["pipeline"], executed[0][1])
 
     def test_server_error_still_falls_back_to_app_rrf(self):
-        with mock.patch.object(atlas, "get_search_indexes", return_value=[LEXICAL_INDEX, VECTOR_INDEX]), \
-                mock.patch.object(atlas, "safe_aggregate", return_value=(None, "rejeitada")), \
-                mock.patch.object(atlas, "hybrid_rrf", return_value={"fused": [], "counts": {}}):
+        with mock.patch.object(atlas.indices, "get_search_indexes", return_value=[LEXICAL_INDEX, VECTOR_INDEX]), \
+                mock.patch.object(atlas.conexao, "safe_aggregate", return_value=(None, "rejeitada")), \
+                mock.patch.object(atlas.comparacao, "hybrid_rrf", return_value={"fused": [], "counts": {}}):
             res = atlas.hybrid_native("tenis", limit=10)
         self.assertFalse(res["native"])
         self.assertIn("$rankFusion", res["reason"])

@@ -14,7 +14,7 @@ Depois do ADR-002, o híbrido nativo (`$rankFusion`) empata ou supera cada modo 
 O cluster da demo (Atlas 9.0.7) aceita o estágio `$rerank` (reranker Voyage executado pelo próprio Atlas), recomendado pela documentação depois de `$search`, `$vectorSearch`, `$rankFusion` ou `$scoreFusion`.
 
 ## Decisão
-`hybrid_native(query, limit, rerank=True)` (`backend/atlas.py`) acrescenta, depois do `$rankFusion` e antes do `$limit`:
+`hybrid_native(query, limit, rerank=True)` (`backend/atlas/rank_fusion.py`) acrescenta, depois do `$rankFusion` e antes do `$limit`:
 
 ```python
 {"$addFields": {"rrf_score": {"$meta": "score"}, "rrf_details": {"$meta": "scoreDetails"}}},

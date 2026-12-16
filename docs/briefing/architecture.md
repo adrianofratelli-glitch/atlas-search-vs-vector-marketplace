@@ -21,7 +21,7 @@ Tese central: um cluster Atlas único cobre busca lexical, busca vetorial e busc
 
 ```
 frontend/src/tabs/*.jsx ──axios (src/api.js)──► backend/main.py (rotas FastAPI, modelos Pydantic)
-                                                   ├── atlas.py          TODOS os pipelines MongoDB (camada de acesso a dados)
+                                                   ├── atlas/            TODOS os pipelines MongoDB (pacote; camada de acesso a dados)
                                                    ├── agent.py          agente ReAct LangGraph + 4 tools
                                                    ├── reviews.py        RAG de sumarização de avaliações
                                                    ├── catalog_sync.py   change stream produtos → produtos_vector
@@ -33,7 +33,7 @@ Scripts de setup fora do backend:
 - `scripts/setup_search_indexes.py` — cria/corrige os índices Atlas Search e Vector Search (idempotente).
 
 Onde encontrar cada coisa rapidamente:
-- **Toda query e pipeline MongoDB**: `backend/atlas.py` (é a regra do projeto — nada de aggregation espalhada por outros arquivos).
+- **Toda query e pipeline MongoDB**: `backend/atlas/` (é a regra do projeto — nada de aggregation espalhada por outros arquivos).
 - **Rotas HTTP e validação de request**: `backend/main.py`.
 - **Lógica do agente de IA e suas tools**: `backend/agent.py`.
 - **RAG de reviews**: `backend/reviews.py`.
@@ -71,7 +71,7 @@ O resume token vai para `catalog_sync_state` (no máximo a cada 1 s), então um 
 1. Usuário digita uma query na aba "Busca full-text" (`frontend/src/tabs/AtlasSearch.jsx`).
 2. `src/api.js` faz `POST /search` com query, filtros de categoria/preço/estoque.
 3. `main.py` valida via Pydantic (`SearchReq`) e chama `atlas.atlas_search(...)`.
-4. `atlas.py` monta o pipeline `$search` (ver `queries.md`), decide se os filtros rodam dentro do `$search` (`compound.filter`) ou viram `$match` posterior — depende dos tipos declarados no índice vivo, lidos via `$listSearchIndexes`.
+4. `backend/atlas/busca_lexical.py` monta o pipeline `$search` (ver `queries.md`), decide se os filtros rodam dentro do `$search` (`compound.filter`) ou viram `$match` posterior — depende dos tipos declarados no índice vivo, lidos via `$listSearchIndexes`.
 5. Resultado + pipeline executado + flags de degradação voltam juntos na resposta.
 6. O frontend renderiza os resultados **e** o pipeline (`MqlBlock`), além de badges quando algo caiu em modo fallback.
 
@@ -81,10 +81,10 @@ Esse padrão — endpoint sempre devolve o pipeline executado, e a UI sempre ren
 
 ### 1. Degradação graciosa como padrão central
 
-`atlas.py` inspeciona os índices Atlas Search/Vector Search **em tempo real** via `$listSearchIndexes` (cache com TTL de 60s, `get_search_indexes()` em `backend/atlas.py`), em vez de assumir que um índice existe e está pronto. Consequências práticas:
+`backend/atlas/indices.py` inspeciona os índices Atlas Search/Vector Search **em tempo real** via `$listSearchIndexes` (cache com TTL de 60s, `get_search_indexes()` em `backend/atlas/indices.py`), em vez de assumir que um índice existe e está pronto. Consequências práticas:
 
-- `search_filter_caps()` (`backend/atlas.py`) verifica se `categoria`/`preco`/`em_estoque` têm os tipos certos (`token`/`number`/`boolean`) no índice vivo. Se sim, filtros entram em `compound.filter` dentro do `$search`; se não, viram `$match` posterior — e a resposta expõe qual caminho foi usado (`filters_in_search`).
-- `safe_aggregate()` (`backend/atlas.py`) confere, antes de rodar, se cada índice lido por `$search`/`$searchMeta`/`$vectorSearch` (inclusive dentro de `$rankFusion`/`$scoreFusion`) existe e está `queryable`, e repete a conferência quando a resposta vem vazia, relendo `$listSearchIndexes` no máximo a cada 5 s (`_INDEX_RECHECK_TTL`), porque zero resultado lexical é resposta normal da demo. Motivo medido no Atlas 9.0.7 em 2026-11-12: índice inexistente ou ainda em `PENDING`/`BUILDING` **não gera erro**, a consulta só devolve lista vazia; antes dessa checagem a aba Search × Vector mostrava "0 resultados" na coluna vetorial sem aviso. Agora o motivo ("`produtos_vector` está BUILDING e ainda não é consultável") volta como erro e vira banner. Se a própria listagem falhar, a consulta segue (fail-open) e reporta o próprio erro.
+- `search_filter_caps()` (`backend/atlas/indices.py`) verifica se `categoria`/`preco`/`em_estoque` têm os tipos certos (`token`/`number`/`boolean`) no índice vivo. Se sim, filtros entram em `compound.filter` dentro do `$search`; se não, viram `$match` posterior — e a resposta expõe qual caminho foi usado (`filters_in_search`).
+- `safe_aggregate()` (`backend/atlas/conexao.py`) confere, antes de rodar, se cada índice lido por `$search`/`$searchMeta`/`$vectorSearch` (inclusive dentro de `$rankFusion`/`$scoreFusion`) existe e está `queryable`, e repete a conferência quando a resposta vem vazia, relendo `$listSearchIndexes` no máximo a cada 5 s (`_INDEX_RECHECK_TTL`), porque zero resultado lexical é resposta normal da demo. Motivo medido no Atlas 9.0.7 em 2026-11-12: índice inexistente ou ainda em `PENDING`/`BUILDING` **não gera erro**, a consulta só devolve lista vazia; antes dessa checagem a aba Search × Vector mostrava "0 resultados" na coluna vetorial sem aviso. Agora o motivo ("`produtos_vector` está BUILDING e ainda não é consultável") volta como erro e vira banner. Se a própria listagem falhar, a consulta segue (fail-open) e reporta o próprio erro.
 - `hybrid_native()` e `hybrid_score_fusion()` caem para RRF calculado na aplicação, **com o motivo explícito na resposta**, quando o cluster não tem os requisitos (MongoDB 8.1+, índice lexical na mesma coleção) ou um índice não está pronto; o motivo nomeia a causa real e o `error` do fallback chega à UI.
 - Todo fallback é retornado explicitamente no JSON — nunca escondido — e a UI é obrigada a mostrar um badge.
 
@@ -96,11 +96,11 @@ Todo endpoint devolve o pipeline agregado que executou, junto com os resultados 
 
 ### 3. Relevância com sinal de negócio
 
-A busca lexical não usa só o score textual do BM25/Lucene: multiplica a relevância pela nota média do produto (`_business_score()`, `backend/atlas.py`), com fallback de 3.0 quando a nota está ausente. Isso é alternável (`boost_business`) para comparar lado a lado o ranking com e sem regra de negócio — argumento de que tuning de relevância de e-commerce é regra que vive na query, não um serviço de reranking à parte.
+A busca lexical não usa só o score textual do BM25/Lucene: multiplica a relevância pela nota média do produto (`_business_score()`, `backend/atlas/busca_lexical.py`), com fallback de 3.0 quando a nota está ausente. Isso é alternável (`boost_business`) para comparar lado a lado o ranking com e sem regra de negócio — argumento de que tuning de relevância de e-commerce é regra que vive na query, não um serviço de reranking à parte.
 
 ### 4. $rankFusion vs $scoreFusion — ver ADR
 
-`docs/adr/0001-rankfusion-vs-scorefusion.md` documenta por que `$rankFusion` (RRF nativo) é o modo padrão da aba híbrida, e `$scoreFusion` (RSF) fica exposto como modo didático com um bug observado: a normalização `minMaxScaler` pode colapsar o score combinado de todos os resultados para `0` mesmo com score bruto não-zero em algum sub-pipeline. Isso é detectado (`hybrid_score_fusion`, `backend/atlas.py`) e reportado via `degraded_reason` — a causa raiz não era o cluster, era texto quase idêntico entre produtos gerados sinteticamente (empatando o score lexical em massa); corrigido em `scripts/populate_marketplace.py` adicionando um segundo eixo de variação textual (`DESC_DIFERENCIAIS`).
+`docs/adr/0001-rankfusion-vs-scorefusion.md` documenta por que `$rankFusion` (RRF nativo) é o modo padrão da aba híbrida, e `$scoreFusion` (RSF) fica exposto como modo didático com um bug observado: a normalização `minMaxScaler` pode colapsar o score combinado de todos os resultados para `0` mesmo com score bruto não-zero em algum sub-pipeline. Isso é detectado (`hybrid_score_fusion`, `backend/atlas/score_fusion.py`) e reportado via `degraded_reason` — a causa raiz não era o cluster, era texto quase idêntico entre produtos gerados sinteticamente (empatando o score lexical em massa); corrigido em `scripts/populate_marketplace.py` adicionando um segundo eixo de variação textual (`DESC_DIFERENCIAIS`).
 
 `docs/adr/0002-rankfusion-desempate-lexical.md` corrige o `$rankFusion`: o estágio dá o mesmo rank a scores lexicais empatados (unidades do mesmo modelo, uma por cor), o que empurrava os resultados vetoriais para fora do topo. O `$search` do sub-pipeline `textual` agora ordena por `searchScore` e desempata por `produto_id`; sem `produto_id` como `token` no índice, roda sem desempate e devolve `degraded_reason`.
 
@@ -137,7 +137,7 @@ python3 scripts/setup_search_indexes.py --status   # só mostra status dos índi
 
 ## Resiliência
 
-- **MongoDB** (`backend/atlas.py`): `serverSelectionTimeoutMS`/`connectTimeoutMS` 5 s, `socketTimeoutMS` 15 s, `waitQueueTimeoutMS` 5 s, `maxTimeMS` 10 s por agregação. Cluster inacessível vira "Atlas inacessível…" (sem host nem mensagem crua do driver); `AutoReconnect`/`NetworkTimeout` e throttling do autoEmbed (Voyage, 429/5xx) ganham uma retentativa (`MONGODB_APP_RETRIES`, 0 desliga). `/stats` e `/compare` não esperam o timeout duas vezes quando o cluster já caiu.
+- **MongoDB** (`backend/atlas/conexao.py`): `serverSelectionTimeoutMS`/`connectTimeoutMS` 5 s, `socketTimeoutMS` 15 s, `waitQueueTimeoutMS` 5 s, `maxTimeMS` 10 s por agregação. Cluster inacessível vira "Atlas inacessível…" (sem host nem mensagem crua do driver); `AutoReconnect`/`NetworkTimeout` e throttling do autoEmbed (Voyage, 429/5xx) ganham uma retentativa (`MONGODB_APP_RETRIES`, 0 desliga). `/stats` e `/compare` não esperam o timeout duas vezes quando o cluster já caiu.
 - **Voyage**: o embedding da query roda dentro do Atlas (autoEmbed), então o timeout dele é o `maxTimeMS` da agregação e a retentativa é a de cima. Não há cliente Voyage no app. O texto que vai à Voyage (consulta do `$vectorSearch` e do `$rerank`) sai com PII mascarada; se a máscara falhar, a perna vetorial não roda (ADR-004, `docs/adr/0004-mascara-pii-no-autoembed.md`).
 - **LLM**: `grove_client` (timeout 30 s por tentativa, 2 retries, breaker 5/30 s) + teto de passos ReAct.
 - **Entrada**: queries normalizadas (NFC, sem zero-width/bidi/controle), filtros e preços com limite, `NaN`/`Infinity` recusados, corpo acima de 64 KB → 413, 422 sem eco do payload, `X-Request-Id` saneado, refresh do analytics em single-flight.

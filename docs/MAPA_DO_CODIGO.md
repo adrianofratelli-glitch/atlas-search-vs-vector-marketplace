@@ -9,7 +9,17 @@ Este mapa serve para achar código rápido. Detalhes das queries: [briefing/quer
 ```
 backend/                          FastAPI (Python)
   main.py                         Rotas, validação das requisições (Pydantic), limites e middleware (303 linhas)
-  atlas.py                        O CORAÇÃO: conexão com o Atlas, todos os pipelines de busca, híbrida, analytics, similares, reviews
+  atlas/                          O CORAÇÃO (pacote): conexão com o Atlas e todos os pipelines; um submódulo por área
+    __init__.py                   leitura `atlas.X` resolve no dono; troca no pacote é recusada (troque no submódulo)
+    conexao.py                    .env, cliente com timeouts, `db`, `safe_aggregate` (retry, erro legível)
+    indices.py                    `get_stats`, `$listSearchIndexes` (cache 60 s), prontidão, `search_filter_caps`
+    analitica.py                  `get_analytics` ($facet)
+    vizinhos.py                   `embed_query_text` (máscara de PII, ADR-004), `_num_candidates`, `find_similar`
+    avaliacoes.py                 `get_product_and_reviews` (RAG de reviews)
+    busca_lexical.py              aba 1: `_business_score`, `build_search_op`, `build_filters`, `atlas_search`, facetas
+    comparacao.py                 aba 2: `compare_search_vector`, RRF da aplicação (`hybrid_rrf`)
+    rank_fusion.py                `hybrid_native` ($rankFusion, desempate ADR-002, $rerank ADR-003)
+    score_fusion.py               `hybrid_score_fusion` ($scoreFusion didático)
   agent.py                        Agente ReAct (LangGraph) com 4 tools e memória no Atlas (MongoDBSaver)
   reviews.py                      Aba Reviews RAG: busca o produto/avaliações e pede o resumo ao Claude
   catalog_sync.py                 Change Stream que espelha `produtos` em `produtos_vector`
@@ -48,36 +58,36 @@ docs/screenshots/                 Capturas
 start.sh, docker/, Dockerfile, nginx.conf             Subir e empacotar
 ```
 
-Collections: `produtos` (catálogo grande, 500 mil na demo), `produtos_vector` (subconjunto espelhado, base da busca vetorial e híbrida), `avaliacoes`, `sinonimos` (fonte do mapeamento de sinônimos), `catalog_sync_state` (token de retomada do espelho), `marketplace_checkpoints` e `marketplace_checkpoint_writes` (memória do agente; nomes em `backend/agent.py:34-35`). Banco padrão: `POC` (`backend/atlas.py:24`, variável `DB_NAME`). Índices: `produtos_search` (Atlas Search em `produtos`), `produtos_vector` (Vector Search com autoEmbed no campo `descricao`, na collection de mesmo nome), e `produtos_vector_search` (índice textual em `produtos_vector`, necessário para `$rankFusion`/`$scoreFusion` na mesma coleção).
+Collections: `produtos` (catálogo grande, 500 mil na demo), `produtos_vector` (subconjunto espelhado, base da busca vetorial e híbrida), `avaliacoes`, `sinonimos` (fonte do mapeamento de sinônimos), `catalog_sync_state` (token de retomada do espelho), `marketplace_checkpoints` e `marketplace_checkpoint_writes` (memória do agente; nomes em `backend/agent.py:34-35`). Banco padrão: `POC` (`backend/atlas/conexao.py`, variável `DB_NAME`). Índices: `produtos_search` (Atlas Search em `produtos`), `produtos_vector` (Vector Search com autoEmbed no campo `descricao`, na collection de mesmo nome), e `produtos_vector_search` (índice textual em `produtos_vector`, necessário para `$rankFusion`/`$scoreFusion` na mesma coleção).
 
 ## 2. "Apertei o botão X, o que roda?"
 
-O front chama `http://localhost:8200` direto (`frontend/src/api.js:5`, `VITE_API_URL`). Handlers em `backend/main.py`; lógica em `backend/atlas.py` salvo indicação.
+O front chama `http://localhost:8200` direto (`frontend/src/api.js:5`, `VITE_API_URL`). Handlers em `backend/main.py`; lógica em `backend/atlas/` salvo indicação.
 
 | Tela / ação | Componente (arquivo:linha) | Chamada HTTP | Handler (main.py:linha) | Função de negócio | Onde toca o MongoDB |
 |---|---|---|---|---|---|
-| Abrir o app (contadores e status dos índices) | `App.jsx:31` (`getStats`) | `GET /stats` | `stats` (211) | `atlas.py::get_stats` (111), `get_index_status` (161) | `get_stats` (`estimated_document_count` em `produtos`, `produtos_vector`, `avaliacoes`); `get_search_indexes` (141, `$listSearchIndexes`) |
-| **Full-text**: Enter / botão buscar / chips de exemplo / liga-desliga sinônimos | `AtlasSearch.jsx:81-92`, chips `:115` -> `run` (37) | `POST /search` e, em paralelo, `POST /search/facets` | `search` (226), `facets` (233) | `atlas.py::atlas_search` (580), `build_search_op` (496), `build_filters` (513), `build_search_pipeline` (551); `search_facets` (618) | `atlas_search` (`aggregate` com `$search` em `produtos`); `search_facets` (`$searchMeta` com facetas, em `produtos`) |
+| Abrir o app (contadores e status dos índices) | `App.jsx:31` (`getStats`) | `GET /stats` | `stats` (211) | `atlas/indices.py::get_stats`, `get_index_status` | `get_stats` (`estimated_document_count` em `produtos`, `produtos_vector`, `avaliacoes`); `get_search_indexes` (141, `$listSearchIndexes`) |
+| **Full-text**: Enter / botão buscar / chips de exemplo / liga-desliga sinônimos | `AtlasSearch.jsx:81-92`, chips `:115` -> `run` (37) | `POST /search` e, em paralelo, `POST /search/facets` | `search` (226), `facets` (233) | `atlas/busca_lexical.py::atlas_search`, `build_search_op`, `build_filters`, `build_search_pipeline`; `search_facets` | `atlas_search` (`aggregate` com `$search` em `produtos`); `search_facets` (`$searchMeta` com facetas, em `produtos`) |
 | **Full-text**: clicar numa categoria (faceta) | `AtlasSearch.jsx:146` -> `toggleCat` -> `run` | `POST /search` e `POST /search/facets` | idem | idem (com `categorias`) | idem |
-| **Search × Vector**: botão buscar / chips / alternar modo `phrase` x `compound` | `SearchVsVector.jsx:76`, chips `:84`, modo `:69` -> `run` (19) | `POST /compare` | `compare` (237) | `atlas.py::compare_search_vector` (669) | `$search` em `produtos` (ou `produtos_vector` se houver índice textual lá) e `$vectorSearch` em `produtos_vector`; fusão RRF feita em Python por `_rrf_fuse` (643) |
-| **Híbrida**: Buscar / Enter / alternar `$rankFusion` x `$scoreFusion` | `HybridRRF.jsx:108`, motor `:101` -> `run` (17) | `POST /hybrid-native` ou `POST /hybrid-score-fusion` | `hybrid_native` (245), `hybrid_score_fusion` (250) | `atlas.py::hybrid_native` (829), `hybrid_score_fusion` (940) | um `aggregate` em `produtos_vector` com `$rankFusion` (849) ou `$scoreFusion` (959), cada um com sub-pipelines `$search` e `$vectorSearch`. Se não houver suporte, cai para RRF na aplicação (`hybrid_rrf`, 735) |
-| **Similares**: botão | `Similares.jsx:42` -> `run` (18) | `POST /similar` | `similar` (293) | `atlas.py::find_similar` (301) | `aggregate` do produto-base (`$match` por `produto_id` ou `$search`) e `$vectorSearch` com pré-filtro de categoria e estoque em `produtos_vector` |
-| **Analytics**: abrir a aba e alternar "amostra" x "completo" | `Analytics.jsx:44` (efeito) e `ModeToggle` (28) | `GET /analytics?full=false|true` | `analytics` (277) (cache de 5 min, uma execução por modo) | `atlas.py::get_analytics` (209) | `aggregate` em `produtos` com `$facet` (`$group`, `$bucket`, `$dateToString`), precedido de `$sample` de 12 mil no modo amostra |
-| **Reviews RAG**: botão / chips | `ReviewsRag.jsx:44`, chips `:52` -> `run` (19) | `POST /reviews-rag` | `reviews_rag` (297) (limite de concorrência de IA) | `reviews.py::summarize_reviews` (38) -> `atlas.py::get_product_and_reviews` (415) | `distinct` em `avaliacoes`, `aggregate` em `produtos` (cache), `$search` em `produtos` e `aggregate` em `avaliacoes`; depois o Claude resume (`reviews.py:84`) |
+| **Search × Vector**: botão buscar / chips / alternar modo `phrase` x `compound` | `SearchVsVector.jsx:76`, chips `:84`, modo `:69` -> `run` (19) | `POST /compare` | `compare` (237) | `atlas/comparacao.py::compare_search_vector` | `$search` em `produtos` (ou `produtos_vector` se houver índice textual lá) e `$vectorSearch` em `produtos_vector`; fusão RRF feita em Python por `_rrf_fuse` |
+| **Híbrida**: Buscar / Enter / alternar `$rankFusion` x `$scoreFusion` | `HybridRRF.jsx:108`, motor `:101` -> `run` (17) | `POST /hybrid-native` ou `POST /hybrid-score-fusion` | `hybrid_native`, `hybrid_score_fusion` | `atlas/rank_fusion.py::hybrid_native`, `hybrid_score_fusion` | um `aggregate` em `produtos_vector` com `$rankFusion` (849) ou `$scoreFusion` (959), cada um com sub-pipelines `$search` e `$vectorSearch`. Se não houver suporte, cai para RRF na aplicação (`hybrid_rrf`, 735) |
+| **Similares**: botão | `Similares.jsx:42` -> `run` (18) | `POST /similar` | `similar` (293) | `atlas/vizinhos.py::find_similar` | `aggregate` do produto-base (`$match` por `produto_id` ou `$search`) e `$vectorSearch` com pré-filtro de categoria e estoque em `produtos_vector` |
+| **Analytics**: abrir a aba e alternar "amostra" x "completo" | `Analytics.jsx:44` (efeito) e `ModeToggle` (28) | `GET /analytics?full=false|true` | `analytics` (277) (cache de 5 min, uma execução por modo) | `atlas/analitica.py::get_analytics` | `aggregate` em `produtos` com `$facet` (`$group`, `$bucket`, `$dateToString`), precedido de `$sample` de 12 mil no modo amostra |
+| **Reviews RAG**: botão / chips | `ReviewsRag.jsx:44`, chips `:52` -> `run` (19) | `POST /reviews-rag` | `reviews_rag` (297) (limite de concorrência de IA) | `reviews.py::summarize_reviews` (38) -> `atlas/avaliacoes.py::get_product_and_reviews` | `distinct` em `avaliacoes`, `aggregate` em `produtos` (cache), `$search` em `produtos` e `aggregate` em `avaliacoes`; depois o Claude resume (`reviews.py:84`) |
 | **Agente**: Enviar / sugestões / "Nova conversa" | `AiAgent.jsx:145` (Enviar), `:108` e `:133` (sugestões), `:95` (nova conversa) -> `send` (57) | `POST /agent` (e `GET /api/metrics` para o custo em tokens, `loadTokens`, 38) | `agent_route` (259) (limite de concorrência de IA) | `agent.py::run_agent` (310) com 4 tools | tools usam `safe_aggregate`: ver seção 3; memória em `marketplace_checkpoints` |
 
-Sem tela: `POST /hybrid` (241) -> `atlas.py::hybrid_rrf` (735), RRF ajustável (`k`, `n_search`, `n_vector`) com fusão na aplicação; `api.js` exporta `hybrid`, mas nenhuma aba chama. Também `GET /health` (190, ping), `GET /health/llm` (200), `GET /health/live` (207), `GET /api/metrics` (93, usado só pelo custo de tokens da aba Agente), `GET /metrics` (99, Prometheus).
+Sem tela: `POST /hybrid` (241) -> `atlas/comparacao.py::hybrid_rrf`, RRF ajustável (`k`, `n_search`, `n_vector`) com fusão na aplicação; `api.js` exporta `hybrid`, mas nenhuma aba chama. Também `GET /health` (190, ping), `GET /health/llm` (200), `GET /health/live` (207), `GET /api/metrics` (93, usado só pelo custo de tokens da aba Agente), `GET /metrics` (99, Prometheus).
 
 ## 3. Onde estão as queries MongoDB
 
-Detalhe e exemplos em [briefing/queries.md](briefing/queries.md). Linhas de `backend/atlas.py` salvo indicação.
+Detalhe e exemplos em [briefing/queries.md](briefing/queries.md). Funções em `backend/atlas/` salvo indicação (o submódulo de cada uma está na árvore da seção 1).
 
 | O que faz | arquivo::função (linha) | Operador / pipeline | Collection(s) |
 |---|---|---|---|
 | Executar qualquer aggregate com retry e erros legíveis | `safe_aggregate` (52; aggregate em 66) | `aggregate` com `maxTimeMS` de 10 s | todas |
 | Contadores da home | `get_stats` (111) | `estimated_document_count` | `produtos`, `produtos_vector`, `avaliacoes` |
 | Status real dos índices de busca | `get_search_indexes` (141) | `$listSearchIndexes` | `produtos`, `produtos_vector` |
-| Busca full-text com filtros dentro do `$search` | `build_search_pipeline` (551; `$search` em 553), `atlas_search` (580) | `$search` com `compound` (`autocomplete` + `text`, `function score` por `avaliacao_media`), filtros no `compound.filter`, `highlight`, `scoreDetails`; sinônimos opcionais (`sinonimos_produtos`) | `produtos` |
+| Busca full-text com filtros dentro do `$search` | `build_search_pipeline` (551; `$search` em 553), `atlas_search` | `$search` com `compound` (`autocomplete` + `text`, `function score` por `avaliacao_media`), filtros no `compound.filter`, `highlight`, `scoreDetails`; sinônimos opcionais (`sinonimos_produtos`) | `produtos` |
 | Facetas | `search_facets` (618; `$searchMeta` em 620) | `$searchMeta` com facet de categoria e faixas de preço | `produtos` |
 | Comparação lexical x vetorial | `compare_search_vector` (669; `$search` em 687, `$vectorSearch` em 691) | `$search` (`phrase` ou `compound`) e `$vectorSearch` com `query` em texto (autoEmbed), `numCandidates` por `_num_candidates` (286) | `produtos`/`produtos_vector` |
 | Híbrida ajustável (API-only) | `hybrid_rrf` (735; `$search` em 742, `$vectorSearch` em 752) | dois aggregates + `_rrf_fuse` (643) em Python | `produtos_vector` |
@@ -113,17 +123,17 @@ Detalhe e exemplos em [briefing/queries.md](briefing/queries.md). Linhas de `bac
 
 **Chamadas externas**:
 - Claude via gateway Grove: agente (`agent.py::run_agent`, `invoke` do grafo em `_get_agent`) e resumo de reviews (`reviews.py:84`).
-- Voyage: não é chamado pelo código Python. O embedding é feito dentro do Atlas pelo índice com autoEmbed (`voyage-4`, definido em `scripts/setup_search_indexes.py`), por isso os `$vectorSearch` passam `query` em texto e não `queryVector`. Esse texto (e o do `$rerank`) passa antes por `atlas.py::embed_query_text`, que aplica a máscara de PII ([ADR-004](adr/0004-mascara-pii-no-autoembed.md)).
+- Voyage: não é chamado pelo código Python. O embedding é feito dentro do Atlas pelo índice com autoEmbed (`voyage-4`, definido em `scripts/setup_search_indexes.py`), por isso os `$vectorSearch` passam `query` em texto e não `queryVector`. Esse texto (e o do `$rerank`) passa antes por `atlas/vizinhos.py::embed_query_text`, que aplica a máscara de PII ([ADR-004](adr/0004-mascara-pii-no-autoembed.md)).
 - Langfuse: `backend/langfuse_tracing.py`, usado em `agent.py` e `reviews.py`; fail-open.
 
 ## 5. "Quero mexer em..." (atalhos)
 
 - Texto de uma tela -> `frontend/src/tabs/<Aba>.jsx` (títulos e chips de exemplo ficam no próprio arquivo); nomes das abas em `frontend/src/App.jsx` (`TAB_LABELS`, `NAV_GROUPS`).
-- Mudar o que a busca full-text pesa (nome x descrição, boost de nota) -> `backend/atlas.py::build_search_op` (496) e `_business_score` (487).
-- Mudar filtros da busca (preço, categoria, estoque) -> `backend/atlas.py::build_filters` (513) e os campos de `SearchReq` em `backend/main.py` (127).
-- Mudar a híbrida (pesos, candidatos, motor) -> `atlas.py::hybrid_native` (854) / `hybrid_score_fusion` (969); critério em `docs/adr/0001-rankfusion-vs-scorefusion.md` e `docs/adr/0002-rankfusion-desempate-lexical.md`.
-- Mudar `numCandidates` da busca vetorial -> `atlas.py::_num_candidates` (286) e os `limit` em cada pipeline.
-- Adicionar uma rota -> `backend/main.py` (modelo Pydantic + `@app.get/post`), lógica em `atlas.py` e função em `frontend/src/api.js`.
+- Mudar o que a busca full-text pesa (nome x descrição, boost de nota) -> `backend/atlas/busca_lexical.py::build_search_op` e `_business_score`.
+- Mudar filtros da busca (preço, categoria, estoque) -> `backend/atlas/busca_lexical.py::build_filters` e os campos de `SearchReq` em `backend/main.py` (127).
+- Mudar a híbrida (pesos, candidatos, motor) -> `atlas/rank_fusion.py::hybrid_native` / `atlas/score_fusion.py::hybrid_score_fusion`; critério em `docs/adr/0001-rankfusion-vs-scorefusion.md` e `docs/adr/0002-rankfusion-desempate-lexical.md`.
+- Mudar `numCandidates` da busca vetorial -> `atlas/vizinhos.py::_num_candidates` e os `limit` em cada pipeline.
+- Adicionar uma rota -> `backend/main.py` (modelo Pydantic + `@app.get/post`), lógica no submódulo da área em `backend/atlas/` e função em `frontend/src/api.js`.
 - Prompt do agente -> `backend/agent.py` (`SYSTEM_PROMPT`, linha 201); adicionar uma tool: criar o `_pipe_*`, a função `@tool`, registrar em `PIPELINE_BUILDERS` (99), `TOOL_META` (166) e na lista de `create_react_agent` (`_get_agent`).
 - Prompt do resumo de avaliações -> `backend/reviews.py` (`PROMPT`, linha 20).
 - Limite de passos do agente e de concorrência de IA -> `AGENT_RECURSION_LIMIT` e `AI_MAX_CONCURRENCY` (`main.py:255`).

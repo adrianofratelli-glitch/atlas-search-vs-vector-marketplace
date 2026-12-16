@@ -4,7 +4,7 @@
 For each case in the answer key (query + known target products from the seed
 catalog; eval/golden.json, VALIDATED by the user, by default; --gabarito rascunho
 reads eval/golden_rascunho.json, a DRAFT proposed by the agent and not yet
-labelled by a human: report its numbers separately and as draft), runs the backend's own search functions (backend/atlas.py, no
+labelled by a human: report its numbers separately and as draft), runs the backend's own search functions (backend/atlas/, no
 reimplemented pipeline) and scores the top 10 of each mode:
 
   lexical   compare_search_vector(mode="compound") -> "search" leg ($search on produtos_vector)
@@ -145,7 +145,7 @@ def run(db_name: str | None, gabarito: str = "validado", sem_mascara: bool = Fal
 
     mask = atlas.embed_query_text  # what the backend sends to Voyage
     if sem_mascara:  # A/B measurement of ADR-004 only; never a product switch
-        atlas.embed_query_text = lambda text: text
+        atlas.vizinhos.embed_query_text = lambda text: text
     golden = json.loads(GOLDENS[gabarito].read_text(encoding="utf-8"))
     catalog = catalog_index()
     rows, errors, fallbacks, rerank_fallbacks, latencies = [], [], 0, 0, {}

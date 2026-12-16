@@ -43,8 +43,8 @@ class RerankPipeline(unittest.TestCase):
         def fake(coll, pipe):
             executed.append(pipe)
             return side_effect(pipe)
-        with mock.patch.object(atlas, "get_search_indexes", return_value=INDEXES), \
-                mock.patch.object(atlas, "safe_aggregate", side_effect=fake):
+        with mock.patch.object(atlas.indices, "get_search_indexes", return_value=INDEXES), \
+                mock.patch.object(atlas.conexao, "safe_aggregate", side_effect=fake):
             return atlas.hybrid_native("fone", limit=10, rerank=rerank), executed
 
     def test_applied_rerank_is_traced_and_keeps_ranks(self):
@@ -74,8 +74,8 @@ class RerankPipeline(unittest.TestCase):
 
     def test_rerank_query_is_pii_masked(self):
         q = "fone para joao.silva@example.com cpf 123.456.789-09"
-        with mock.patch.object(atlas, "get_search_indexes", return_value=INDEXES), \
-                mock.patch.object(atlas, "safe_aggregate", return_value=([DOC], None)):
+        with mock.patch.object(atlas.indices, "get_search_indexes", return_value=INDEXES), \
+                mock.patch.object(atlas.conexao, "safe_aggregate", return_value=([DOC], None)):
             out = atlas.hybrid_native(q, limit=10, rerank=True)
         text = next(s for s in out["pipeline"] if "$rerank" in s)["$rerank"]["query"]["text"]
         self.assertNotIn("joao.silva@example.com", text)
@@ -90,8 +90,8 @@ class RerankPipeline(unittest.TestCase):
             executed.append(pipe)
             return [{**DOC, "score": 0.03}], None
         with mock.patch.object(llm_gateway, "_mask_fn", side_effect=RuntimeError("guardrails down")), \
-                mock.patch.object(atlas, "get_search_indexes", return_value=INDEXES), \
-                mock.patch.object(atlas, "safe_aggregate", side_effect=fake):
+                mock.patch.object(atlas.indices, "get_search_indexes", return_value=INDEXES), \
+                mock.patch.object(atlas.conexao, "safe_aggregate", side_effect=fake):
             out = atlas.hybrid_native("fone", limit=10, rerank=True)
         # ADR-004: the mask also guards the vector leg, so nothing reaches Voyage
         # (no $vectorSearch, no $rerank) and the cause is named.

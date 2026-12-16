@@ -54,7 +54,7 @@ cd backend && ../.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8200   # lê
 ## Módulos
 
 ```
-atlas.py            conexão com o MongoDB (timeouts explícitos, retry transitório) e pipelines
+atlas/              pacote: conexão com o MongoDB (timeouts explícitos, retry transitório) e pipelines, um submódulo por área
 agent.py            agente ReAct LangGraph: 4 ferramentas, máscara de PII, filtro de injection, trace MQL
 reviews.py          RAG de reviews: avaliações suspeitas de injection ficam fora do prompt
 catalog_sync.py     change stream que espelha produtos → produtos_vector (resume token, pausa no rebuild)

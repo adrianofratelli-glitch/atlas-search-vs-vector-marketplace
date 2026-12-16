@@ -40,7 +40,7 @@ class HostileSearchInputs(unittest.TestCase):
     """422 before any pipeline is built; nothing reaches $search/$vectorSearch."""
 
     def setUp(self):
-        patcher = mock.patch.object(atlas, "safe_aggregate", side_effect=_no_atlas)
+        patcher = mock.patch.object(atlas.conexao, "safe_aggregate", side_effect=_no_atlas)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -107,8 +107,8 @@ class UnicodeQueriesReachAtlasCleaned(unittest.TestCase):
             seen.append(pipeline)
             return [], None
 
-        with mock.patch.object(atlas, "safe_aggregate", side_effect=fake), \
-                mock.patch.object(atlas, "search_filter_caps", return_value={}):
+        with mock.patch.object(atlas.conexao, "safe_aggregate", side_effect=fake), \
+                mock.patch.object(atlas.indices, "search_filter_caps", return_value={}):
             r = client.post("/search", json={"query": "  tênis\u200b 🏃\u200d♀️  corrida \u202e "})
         self.assertEqual(r.status_code, 200)
         op = seen[0][0]["$search"]["compound"]["should"][0]["autocomplete"]["query"]
@@ -127,7 +127,7 @@ class MongoFailures(unittest.TestCase):
         coll.aggregate.side_effect = side_effects
         fake_db = mock.MagicMock()
         fake_db.__getitem__.return_value = coll
-        return mock.patch.object(atlas, "db", fake_db), coll
+        return mock.patch.object(atlas.conexao, "db", fake_db), coll
 
     def test_cluster_down_is_readable(self):
         p, _ = self._agg([ServerSelectionTimeoutError("No servers found; host secret.mongodb.net")])
@@ -164,7 +164,7 @@ class MongoFailures(unittest.TestCase):
         atlas._reviewed_cache.update({"ts": 0.0, "by_id": None})
         fake_db = mock.MagicMock()
         fake_db.__getitem__.return_value.distinct.side_effect = ServerSelectionTimeoutError("down")
-        with mock.patch.object(atlas, "db", fake_db):
+        with mock.patch.object(atlas.conexao, "db", fake_db):
             out = atlas.get_product_and_reviews("notebook")
         self.assertEqual(out["error"], atlas.ATLAS_UNREACHABLE)
         self.assertIsNone(atlas._reviewed_cache["by_id"])  # failure not cached
@@ -172,7 +172,7 @@ class MongoFailures(unittest.TestCase):
     def test_stats_stop_after_first_failure(self):
         fake_db = mock.MagicMock()
         fake_db.__getitem__.return_value.estimated_document_count.side_effect = ServerSelectionTimeoutError("down")
-        with mock.patch.object(atlas, "db", fake_db):
+        with mock.patch.object(atlas.conexao, "db", fake_db):
             counts, degraded = atlas.get_stats()
         self.assertTrue(degraded)
         self.assertEqual(set(counts), {"produtos", "produtos_vector", "avaliacoes"})
@@ -413,7 +413,7 @@ class AnalyticsSingleFlight(unittest.TestCase):
             time.sleep(0.2)
             return {"full": full}
 
-        with mock.patch.object(atlas, "get_analytics", side_effect=slow):
+        with mock.patch.object(atlas.analitica, "get_analytics", side_effect=slow):
             threads = [threading.Thread(target=main.analytics, kwargs={"full": True}) for _ in range(6)]
             for t in threads:
                 t.start()

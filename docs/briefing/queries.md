@@ -2,7 +2,7 @@
 
 > Números de linha podem ficar defasados após mudanças: a fonte atualizada é [MAPA_DO_CODIGO.md](../MAPA_DO_CODIGO.md).
 
-> Isto é o arquivo pra abrir quando o gestor perguntar "onde está a query de X". Todo pipeline aqui vem do código real de `backend/atlas.py`, `backend/agent.py`, `scripts/setup_search_indexes.py` e `scripts/populate_marketplace.py` — nada foi inventado. Localização = arquivo:linha na versão lida nesta auditoria; confira a linha exata antes de citar em reunião, código muda.
+> Isto é o arquivo pra abrir quando o gestor perguntar "onde está a query de X". Todo pipeline aqui vem do código real de `backend/atlas/`, `backend/agent.py`, `scripts/setup_search_indexes.py` e `scripts/populate_marketplace.py` — nada foi inventado. Localização = arquivo:linha na versão lida nesta auditoria; confira a linha exata antes de citar em reunião, código muda.
 
 Índice rápido:
 1. [Índices Atlas Search e Vector Search](#1-índices-atlas-search-e-vector-search)
@@ -127,14 +127,14 @@ VECTOR_SEARCH_INDEX_DEF = {
 
 ## 2. Busca lexical (Atlas Search)
 
-Local: `backend/atlas.py` (`atlas_search`), monta o pipeline em `build_search_pipeline` (`backend/atlas.py`).
+Local: `backend/atlas/busca_lexical.py` (`atlas_search`), monta o pipeline em `build_search_pipeline` (`backend/atlas/busca_lexical.py`).
 
 **O que faz**: busca full-text sobre todos os documentos de `produtos` (500K na demo; o gerador vai a 20M), com autocomplete fuzzy em `nome`, texto fuzzy em `descricao`, filtros opcionais de categoria/preço/estoque, highlight e score explicado.
 
 **Por que existe**: é a aba "Busca full-text" — demonstra Atlas Search em escala, o padrão de decidir dinamicamente se o filtro roda dentro ou fora do `$search`, e o sinal de negócio no ranking.
 
 ```python
-# Operador de busca (backend/atlas.py build_search_op)
+# Operador de busca (backend/atlas/ build_search_op)
 {
     "compound": {
         "should": [
@@ -146,7 +146,7 @@ Local: `backend/atlas.py` (`atlas_search`), monta o pipeline em `build_search_pi
     }
 }
 
-# Pipeline completo (backend/atlas.py build_search_pipeline)
+# Pipeline completo (backend/atlas/ build_search_pipeline)
 [
     {"$search": {
         "index": "produtos_search",
@@ -171,7 +171,7 @@ Local: `backend/atlas.py` (`atlas_search`), monta o pipeline em `build_search_pi
 ]
 ```
 
-**Sinal de negócio no score** (`_business_score`, `backend/atlas.py`) — multiplica a relevância textual pela nota média do produto:
+**Sinal de negócio no score** (`_business_score`, `backend/atlas/busca_lexical.py`) — multiplica a relevância textual pela nota média do produto:
 
 ```python
 {"function": {
@@ -182,20 +182,20 @@ Local: `backend/atlas.py` (`atlas_search`), monta o pipeline em `build_search_pi
 }}
 ```
 
-**Decisão de onde vai o filtro** (`build_filters`, `backend/atlas.py`): consulta `search_filter_caps()` (baseado no índice vivo lido via `$listSearchIndexes`) e decide, campo a campo:
+**Decisão de onde vai o filtro** (`build_filters`, `backend/atlas/busca_lexical.py`): consulta `search_filter_caps()` (baseado no índice vivo lido via `$listSearchIndexes`) e decide, campo a campo:
 - `preco` → `compound.filter` com `{"range": {"path": "preco", "gte": ..., "lte": ...}}` se o índice tem tipo `number`; senão vira `$match` pós-`$search`.
 - `em_estoque` → `{"equals": {"path": "em_estoque", "value": True}}` se `boolean`; senão `$match`.
 - `categoria` → `{"in": {"path": "categoria", "value": [...]}}` se `token`; senão `$match`.
 
 Isso importa porque filtro **dentro** do `$search` mantém `$$SEARCH_META.count.total` correto (a contagem reflete o filtro); filtro **depois** do `$search` filtra resultados já ranqueados e a contagem exibida fica pré-filtro (a API sinaliza isso via `filters_in_search: bool`).
 
-**Caminho de sinônimos**: quando `with_synonyms=True`, o operador vira `{"text": {"query": query, "path": ["nome", "descricao"], "synonyms": "sinonimos_produtos"}}` — como não é `compound`, precisa ser embrulhado num `compound.must` (`_apply_search_filters`, `backend/atlas.py`) antes de receber `compound.filter`, porque operadores não-compound não aceitam filtro direto. Se o analisador de sinônimos não estiver pronto, a resposta sinaliza `synonyms_fallback: true` e reexecuta sem sinônimos.
+**Caminho de sinônimos**: quando `with_synonyms=True`, o operador vira `{"text": {"query": query, "path": ["nome", "descricao"], "synonyms": "sinonimos_produtos"}}` — como não é `compound`, precisa ser embrulhado num `compound.must` (`_apply_search_filters`, `backend/atlas/busca_lexical.py`) antes de receber `compound.filter`, porque operadores não-compound não aceitam filtro direto. Se o analisador de sinônimos não estiver pronto, a resposta sinaliza `synonyms_fallback: true` e reexecuta sem sinônimos.
 
 ---
 
 ## 3. Facetas ($searchMeta)
 
-Local: `backend/atlas.py` (`search_facets`).
+Local: `backend/atlas/busca_lexical.py` (`search_facets`).
 
 **O que faz**: retorna contagens por categoria e por faixa de preço direto do servidor, sem trazer os documentos.
 
@@ -231,15 +231,15 @@ Usada em várias abas — a query "crua" mais simples está em `agent.py` (ver s
 }}
 ```
 
-**Texto enviado à Voyage** ([ADR-004](../adr/0004-mascara-pii-no-autoembed.md)): o autoEmbed gera o embedding chamando a Voyage AI, um terceiro. Por isso toda `query` de `$vectorSearch` (e o texto do `$rerank`) passa por `embed_query_text()` (`backend/atlas.py`), que aplica `llm_gateway.mask_pii`. Com a `pov-shared` (`guardrails.mask_pii`), ela cobre CPF/CNPJ, telefone, e-mail, cartão e chave PIX aleatória. Sem a `pov-shared`, o fallback local cobre só e-mail e CPF. O pipeline exibido carrega o texto mascarado, e a resposta traz `embed_query_masked`. O `$search` lexical fica com o texto original, porque não sai do cluster. Se a máscara falhar, nada vai à Voyage: `/compare` roda só a perna lexical e nomeia o motivo (`PII_MASK_UNAVAILABLE`); híbridos, `/similar` e a ferramenta do agente devolvem o erro sem executar. Sem PII, o texto sai byte a byte igual (`backend/tests/test_embed_pii_mask.py`, sobre todas as consultas do eval), e o eval validado deu métricas e top 5 idênticos antes e depois.
+**Texto enviado à Voyage** ([ADR-004](../adr/0004-mascara-pii-no-autoembed.md)): o autoEmbed gera o embedding chamando a Voyage AI, um terceiro. Por isso toda `query` de `$vectorSearch` (e o texto do `$rerank`) passa por `embed_query_text()` (`backend/atlas/vizinhos.py`), que aplica `llm_gateway.mask_pii`. Com a `pov-shared` (`guardrails.mask_pii`), ela cobre CPF/CNPJ, telefone, e-mail, cartão e chave PIX aleatória. Sem a `pov-shared`, o fallback local cobre só e-mail e CPF. O pipeline exibido carrega o texto mascarado, e a resposta traz `embed_query_masked`. O `$search` lexical fica com o texto original, porque não sai do cluster. Se a máscara falhar, nada vai à Voyage: `/compare` roda só a perna lexical e nomeia o motivo (`PII_MASK_UNAVAILABLE`); híbridos, `/similar` e a ferramenta do agente devolvem o erro sem executar. Sem PII, o texto sai byte a byte igual (`backend/tests/test_embed_pii_mask.py`, sobre todas as consultas do eval), e o eval validado deu métricas e top 5 idênticos antes e depois.
 
-`_num_candidates(limit, multiplier=10)` (`backend/atlas.py`) centraliza o cálculo — por padrão o pool de candidatos é 10x o `limit` (guidance do MongoDB para o ANN/HNSW: candidatos demais custa latência, de menos custa recall). Multiplicadores maiores (15x, 22x) são usados quando há pré-filtro pesado ou a comparação precisa de mais recall, e cada call site documenta por quê.
+`_num_candidates(limit, multiplier=10)` (`backend/atlas/vizinhos.py`) centraliza o cálculo — por padrão o pool de candidatos é 10x o `limit` (guidance do MongoDB para o ANN/HNSW: candidatos demais custa latência, de menos custa recall). Multiplicadores maiores (15x, 22x) são usados quando há pré-filtro pesado ou a comparação precisa de mais recall, e cada call site documenta por quê.
 
 ---
 
 ## 5. Produtos similares — pré-filtro vetorial
 
-Local: `backend/atlas.py` (`find_similar`).
+Local: `backend/atlas/vizinhos.py` (`find_similar`).
 
 **O que faz**: acha o produto base (por id ou por nome, via Atlas Search) e busca vizinhos semânticos, com filtro de categoria/estoque aplicado **dentro** do `$vectorSearch`.
 
@@ -262,7 +262,7 @@ Detalhe de implementação relevante: quando `produtos_vector` tem índice lexic
 
 ## 6. Comparação lexical vs. vetorial + RRF
 
-Local: `backend/atlas.py` (`compare_search_vector`).
+Local: `backend/atlas/comparacao.py` (`compare_search_vector`).
 
 **O que faz**: roda a mesma consulta nos dois motores lado a lado (frase exata em `nome` ou o operador compound completo) e funde por RRF pra mostrar onde cada um achou e onde nenhum achou.
 
@@ -281,7 +281,7 @@ Local: `backend/atlas.py` (`compare_search_vector`).
 
 ## 7. Híbrida tunável — RRF na aplicação
 
-Local: `backend/atlas.py` (`hybrid_rrf`), fusão em `_rrf_fuse` (`backend/atlas.py`).
+Local: `backend/atlas/comparacao.py` (`hybrid_rrf`), fusão em `_rrf_fuse` (`backend/atlas/comparacao.py`).
 
 **O que faz**: roda busca textual e vetorial em paralelo (`ThreadPoolExecutor`, 2 workers) e funde por Reciprocal Rank Fusion: `score = Σ 1/(k + rank)`, com `k` ajustável pela UI (10 a 200).
 
@@ -310,7 +310,7 @@ v_pipe = [
 
 ## 8. Híbrida nativa — $rankFusion
 
-Local: `backend/atlas.py` (`hybrid_native`), parsing do detalhe em `_parse_rank_fusion_details` (`backend/atlas.py`).
+Local: `backend/atlas/rank_fusion.py` (`hybrid_native`), parsing do detalhe em `_parse_rank_fusion_details` (`backend/atlas/rank_fusion.py`).
 
 ```python
 [
@@ -343,11 +343,11 @@ Local: `backend/atlas.py` (`hybrid_native`), parsing do detalhe em `_parse_rank_
 
 **Por que o `sort` no `$search`** ([ADR-002](../adr/0002-rankfusion-desempate-lexical.md)): o `$rankFusion` dá o mesmo rank a scores empatados (1, 1, 1, ..., 103), e o catálogo tem dezenas de unidades do mesmo modelo (uma por cor) com score lexical idêntico. Sem desempate, o top N lexical inteiro saía com `rank_search = 1`, cada um valendo `1/61` como o 1º vetorial, e o `$limit` final empurrava os vetoriais para fora do topo. Ordenar por `searchScore` e desempatar por `produto_id` (UUID, mapeado como `token`, portanto ordenável) dá ranks posicionais 1..N, como o RRF da aplicação. Eval (26 consultas, banco da demo, 2026-11-12, **gabarito rascunho**): recall@5 do híbrido nativo 0,769 → 0,962, MRR 0,70 → 0,885-0,904; vetorial 0,885 / 0,891, lexical 0,50 / 0,50. Com o **gabarito validado** (i04 e i05 restritos no mesmo dia), recall@5 atual: híbrido 0,923 / vetorial 0,846 / lexical 0,462; MRR do híbrido 0,846–0,87 (ver 8.1 e a seção de qualidade do README). Pesos ficam 1:1: `semantico: 1.2` sem desempate transformava o híbrido no ranking vetorial e perdia as consultas de nome exato e digitação que o vetorial erra.
 
-`rank_fusion_tiebreak_supported()` (`backend/atlas.py`) confere na definição do índice (`$listSearchIndexes`) se `produto_id` é `token`. Se não for, o pipeline roda sem `sort` e a resposta traz `degraded_reason`, mostrado em banner na aba Híbrida. Sub-pipelines de `$rankFusion` não aceitam `$sort` por `{$meta: "searchScore"}` depois do `$search` ("query requires $search score metadata"), por isso o desempate fica dentro do próprio `$search`.
+`rank_fusion_tiebreak_supported()` (`backend/atlas/rank_fusion.py`) confere na definição do índice (`$listSearchIndexes`) se `produto_id` é `token`. Se não for, o pipeline roda sem `sort` e a resposta traz `degraded_reason`, mostrado em banner na aba Híbrida. Sub-pipelines de `$rankFusion` não aceitam `$sort` por `{$meta: "searchScore"}` depois do `$search` ("query requires $search score metadata"), por isso o desempate fica dentro do próprio `$search`.
 
 ### 8.1 Cascata opcional: `$rankFusion` → `$rerank`
 
-Local: `rerank_stages()` e `hybrid_native(query, limit, rerank=True)` (`backend/atlas.py`); `POST /hybrid-native` com `"rerank": true`; checkbox na aba Híbrida. Com o rerank, o pipeline acima ganha dois estágios entre o `$rankFusion` e o `$limit`, e o `$project` passa a ler os campos guardados:
+Local: `rerank_stages()` e `hybrid_native(query, limit, rerank=True)` (`backend/atlas/rank_fusion.py`); `POST /hybrid-native` com `"rerank": true`; checkbox na aba Híbrida. Com o rerank, o pipeline acima ganha dois estágios entre o `$rankFusion` e o `$limit`, e o `$project` passa a ler os campos guardados:
 
 ```python
 {"$addFields": {"rrf_score": {"$meta": "score"}, "rrf_details": {"$meta": "scoreDetails"}}},
@@ -364,7 +364,7 @@ Local: `rerank_stages()` e `hybrid_native(query, limit, rerank=True)` (`backend/
 
 ## 9. Híbrida nativa — $scoreFusion
 
-Local: `backend/atlas.py` (`hybrid_score_fusion`), parsing em `_parse_score_fusion_details` (`backend/atlas.py`).
+Local: `backend/atlas/score_fusion.py` (`hybrid_score_fusion`), parsing em `_parse_score_fusion_details` (`backend/atlas/score_fusion.py`).
 
 ```python
 [
@@ -396,13 +396,13 @@ Local: `backend/atlas.py` (`hybrid_score_fusion`), parsing em `_parse_score_fusi
 
 **Por que existe**: modo didático de Relative Score Fusion — em vez de fundir por rank (como `$rankFusion`), normaliza os scores brutos de cada sub-pipeline (0-1, `minMaxScaler`) e faz média ponderada. Fica exposto como terceiro modo na aba híbrida.
 
-**Limitação observada e documentada** (código, `backend/atlas.py`, e ADR `docs/adr/0001-rankfusion-vs-scorefusion.md`): a normalização `minMaxScaler` pode colapsar o score combinado de **todos** os resultados para `0`, mesmo com `inputPipelineRawScore > 0` em algum sub-pipeline (confirmado inspecionando `scoreDetails` diretamente). O código detecta esse sintoma (`all(x["score"] == 0 for x in fused)`) e retorna `degraded_reason` explicando — a UI mostra um banner em vez de esconder o problema. Causa raiz **não era bug de servidor**: era `scripts/populate_marketplace.py` gerando descrições quase idênticas dentro da mesma subcategoria, empatando o score lexical em massa — corrigido adicionando `DESC_DIFERENCIAIS` como segundo eixo de variação textual.
+**Limitação observada e documentada** (código, `backend/atlas/score_fusion.py`, e ADR `docs/adr/0001-rankfusion-vs-scorefusion.md`): a normalização `minMaxScaler` pode colapsar o score combinado de **todos** os resultados para `0`, mesmo com `inputPipelineRawScore > 0` em algum sub-pipeline (confirmado inspecionando `scoreDetails` diretamente). O código detecta esse sintoma (`all(x["score"] == 0 for x in fused)`) e retorna `degraded_reason` explicando — a UI mostra um banner em vez de esconder o problema. Causa raiz **não era bug de servidor**: era `scripts/populate_marketplace.py` gerando descrições quase idênticas dentro da mesma subcategoria, empatando o score lexical em massa — corrigido adicionando `DESC_DIFERENCIAIS` como segundo eixo de variação textual.
 
 ---
 
 ## 10. Analytics — $facet
 
-Local: `backend/atlas.py` (`get_analytics`).
+Local: `backend/atlas/analitica.py` (`get_analytics`).
 
 ```python
 [
@@ -447,7 +447,7 @@ Nota de implementação: `$bucket` omite buckets vazios, então os rótulos de f
 
 ## 11. RAG de avaliações
 
-Local: `backend/atlas.py` (`get_product_and_reviews`), sumarização em `backend/reviews.py` (`summarize_reviews`).
+Local: `backend/atlas/avaliacoes.py` (`get_product_and_reviews`), sumarização em `backend/reviews.py` (`summarize_reviews`).
 
 **Passo 1 — achar o produto relevante que TEM avaliação**:
 
@@ -475,7 +475,7 @@ Top 300 candidatos do Atlas Search são cruzados em memória com o conjunto de p
 ]
 ```
 
-**Por que existe**: RAG real sobre dado real — as avaliações vêm de `avaliacoes` de verdade, não sintetizadas na hora, e o LLM (`claude-sonnet-5-5` via gateway Grove, `backend/reviews.py`) só sumariza o que foi de fato recuperado. Avaliações que casam a heurística de prompt injection (`guardrails.check_injection`) ficam fora do prompt e aparecem marcadas na UI (`suspeita_injection`, `injection_dropped`); o resto vai mascarado (PII) e cercado por `<avaliacoes>` como dado. `_get_reviewed()` (`backend/atlas.py`, cache TTL 600s) garante que a demo nunca cai num estado de "0 avaliações" — resolve a busca dentro do subconjunto avaliado desde o início, o que é honesto porque é exatamente o caso de uso real (recomendar baseado em quem já tem opinião formada).
+**Por que existe**: RAG real sobre dado real — as avaliações vêm de `avaliacoes` de verdade, não sintetizadas na hora, e o LLM (`claude-sonnet-5-5` via gateway Grove, `backend/reviews.py`) só sumariza o que foi de fato recuperado. Avaliações que casam a heurística de prompt injection (`guardrails.check_injection`) ficam fora do prompt e aparecem marcadas na UI (`suspeita_injection`, `injection_dropped`); o resto vai mascarado (PII) e cercado por `<avaliacoes>` como dado. `_get_reviewed()` (`backend/atlas/avaliacoes.py`, cache TTL 600s) garante que a demo nunca cai num estado de "0 avaliações" — resolve a busca dentro do subconjunto avaliado desde o início, o que é honesto porque é exatamente o caso de uso real (recomendar baseado em quem já tem opinião formada).
 
 Fallback: se o índice lexical estiver indisponível, cai num scan em memória sobre o catálogo avaliado (cacheado por 30s por query, pra não repetir o scan em rajadas concorrentes durante uma indisponibilidade).
 
@@ -513,20 +513,20 @@ for _coll in ("produtos", "produtos_vector", "avaliacoes"):
 
 ## 14. Introspecção de índices ($listSearchIndexes)
 
-Local: `backend/atlas.py` (`get_search_indexes`) e funções derivadas.
+Local: `backend/atlas/indices.py` (`get_search_indexes`) e funções derivadas.
 
 ```python
 [{"$listSearchIndexes": {}}]
 ```
 
-Cache com TTL de 60s por coleção (`_index_cache`, `backend/atlas.py`). Uma leitura negativa (índice ausente ou não consultável) e uma resposta vazia fazem `$listSearchIndexes` ser relido, no máximo a cada 5 s (`_INDEX_RECHECK_TTL`), sem esperar o TTL de 60 s; assim um índice que acabou de ficar `READY` não fica bloqueado e um índice removido depois do cache é detectado. Se a listagem falhar, `_index_listing()` devolve `None` ("estado desconhecido"), que não é lido como "sem índice".
+Cache com TTL de 60s por coleção (`_index_cache`, `backend/atlas/indices.py`). Uma leitura negativa (índice ausente ou não consultável) e uma resposta vazia fazem `$listSearchIndexes` ser relido, no máximo a cada 5 s (`_INDEX_RECHECK_TTL`), sem esperar o TTL de 60 s; assim um índice que acabou de ficar `READY` não fica bloqueado e um índice removido depois do cache é detectado. Se a listagem falhar, `_index_listing()` devolve `None` ("estado desconhecido"), que não é lido como "sem índice".
 
-**Gate de prontidão em toda consulta de busca** (`check_search_indexes`, chamado por `safe_aggregate`, `backend/atlas.py`): `search_indexes_used()` extrai os nomes dos índices de `$search`, `$searchMeta` e `$vectorSearch`, inclusive nos sub-pipelines de `$rankFusion`/`$scoreFusion`, e `index_unavailable_reason()` devolve o motivo legível quando algum está ausente ou com `queryable: false`. Medido no Atlas 9.0.7 (2026-11-12): índice inexistente devolve `[]` em `$search` e `$vectorSearch` e `{count: {total: 0}}` em `$searchMeta`, **sem erro**; por isso a checagem não pode depender de exceção do driver.
+**Gate de prontidão em toda consulta de busca** (`check_search_indexes`, chamado por `safe_aggregate`, `backend/atlas/conexao.py`): `search_indexes_used()` extrai os nomes dos índices de `$search`, `$searchMeta` e `$vectorSearch`, inclusive nos sub-pipelines de `$rankFusion`/`$scoreFusion`, e `index_unavailable_reason()` devolve o motivo legível quando algum está ausente ou com `queryable: false`. Medido no Atlas 9.0.7 (2026-11-12): índice inexistente devolve `[]` em `$search` e `$vectorSearch` e `{count: {total: 0}}` em `$searchMeta`, **sem erro**; por isso a checagem não pode depender de exceção do driver.
 
 Funções construídas em cima dela:
-- `get_index_status()` (`backend/atlas.py`) — status real (`READY`/`BUILDING`/...) de cada índice, usado no `GET /stats`.
-- `_field_types(index_doc, path)` (`backend/atlas.py`) — quais tipos um campo tem na definição viva do índice.
-- `search_filter_caps()` (`backend/atlas.py`) — que filtros podem rodar dentro do `$search` (usado na seção 2).
-- `vector_collection_search_index()` (`backend/atlas.py`) — nome do índice lexical **queryable** em `produtos_vector`, ou `None` — é o gatilho que decide se `$rankFusion`/`$scoreFusion` nativos são possíveis.
+- `get_index_status()` (`backend/atlas/indices.py`) — status real (`READY`/`BUILDING`/...) de cada índice, usado no `GET /stats`.
+- `_field_types(index_doc, path)` (`backend/atlas/indices.py`) — quais tipos um campo tem na definição viva do índice.
+- `search_filter_caps()` (`backend/atlas/indices.py`) — que filtros podem rodar dentro do `$search` (usado na seção 2).
+- `vector_collection_search_index()` (`backend/atlas/indices.py`) — nome do índice lexical **queryable** em `produtos_vector`, ou `None` — é o gatilho que decide se `$rankFusion`/`$scoreFusion` nativos são possíveis.
 
 **Por que existe**: é a base técnica de todo o padrão de "degradação graciosa" do projeto — o backend nunca assume estado de índice, sempre lê o estado real antes de decidir o caminho de execução.

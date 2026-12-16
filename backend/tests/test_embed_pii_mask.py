@@ -95,8 +95,8 @@ class VectorLegCarriesMaskedText(unittest.TestCase):
         def fake(coll, pipe):
             self.executed.append(pipe)
             return [], None
-        self.patches = [mock.patch.object(atlas, "get_search_indexes", return_value=INDEXES),
-                        mock.patch.object(atlas, "safe_aggregate", side_effect=fake)]
+        self.patches = [mock.patch.object(atlas.indices, "get_search_indexes", return_value=INDEXES),
+                        mock.patch.object(atlas.conexao, "safe_aggregate", side_effect=fake)]
         for p in self.patches:
             p.start()
 
@@ -150,7 +150,7 @@ class VectorLegCarriesMaskedText(unittest.TestCase):
         def fake(coll, pipe):
             self.executed.append(pipe)
             return ([base], None) if len(self.executed) == 1 else ([], None)
-        with mock.patch.object(atlas, "safe_aggregate", side_effect=fake):
+        with mock.patch.object(atlas.conexao, "safe_aggregate", side_effect=fake):
             out = atlas.find_similar(produto_id="p1")
         self.assertIs(out["pipeline"], self.executed[1])
         self.assertNotIn(EMAIL, _vector_queries(out["pipeline"])[0])
@@ -159,7 +159,7 @@ class VectorLegCarriesMaskedText(unittest.TestCase):
         # Without the lexical index on produtos_vector both fusions fall back to
         # the application RRF, whose vector leg is masked too: the flag survives.
         no_lex = [ix for ix in INDEXES if ix["type"] == "vectorSearch"]
-        with mock.patch.object(atlas, "get_search_indexes", return_value=no_lex):
+        with mock.patch.object(atlas.indices, "get_search_indexes", return_value=no_lex):
             for out in (atlas.hybrid_native(PII_QUERY, limit=10),
                         atlas.hybrid_score_fusion(PII_QUERY, limit=10)):
                 self.assertFalse(out["native"])
@@ -171,7 +171,7 @@ class VectorLegCarriesMaskedText(unittest.TestCase):
             self.executed.append(pipe)
             return (None, "Consulta MongoDB rejeitada.") if "$rankFusion" in pipe[0] or "$scoreFusion" in pipe[0] \
                 else ([], None)
-        with mock.patch.object(atlas, "safe_aggregate", side_effect=reject_fusion):
+        with mock.patch.object(atlas.conexao, "safe_aggregate", side_effect=reject_fusion):
             for out in (atlas.hybrid_native(PII_QUERY, limit=10),
                         atlas.hybrid_score_fusion(PII_QUERY, limit=10)):
                 self.assertFalse(out["native"])
@@ -195,8 +195,8 @@ class MaskFailureSkipsVoyage(unittest.TestCase):
             return [{"produto_id": "p1", "nome": "Fone", "categoria": "x", "descricao": "fone"}], None
         self.patches = [
             mock.patch.object(llm_gateway, "_mask_fn", side_effect=RuntimeError("guardrails down")),
-            mock.patch.object(atlas, "get_search_indexes", return_value=INDEXES),
-            mock.patch.object(atlas, "safe_aggregate", side_effect=fake)]
+            mock.patch.object(atlas.indices, "get_search_indexes", return_value=INDEXES),
+            mock.patch.object(atlas.conexao, "safe_aggregate", side_effect=fake)]
         for p in self.patches:
             p.start()
 

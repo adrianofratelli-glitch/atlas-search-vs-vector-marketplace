@@ -5,10 +5,10 @@
 **Contexto do cliente/conta:** POC interna — atlas-search-vs-vector-marketplace
 
 ## Contexto
-A aba Híbrida da POC precisava demonstrar as duas técnicas nativas de fusão de busca do MongoDB Atlas: `$rankFusion` (Reciprocal Rank Fusion) e `$scoreFusion` (Relative Score Fusion), já que documentação e materiais de venda do MongoDB apresentam RRF e RSF como as duas abordagens de hybrid search nativo. O cluster usado está na versão mais recente do Atlas, com suporte a ambos os stages. A aplicação já tinha `$rankFusion` implementado (`backend/atlas.py::hybrid_native`) com fallback gracioso para RRF calculado na aplicação quando o stage ou o índice necessário não estão disponíveis — esse é o padrão central do projeto (nunca presumir que um índice/stage existe; introspectar e sinalizar).
+A aba Híbrida da POC precisava demonstrar as duas técnicas nativas de fusão de busca do MongoDB Atlas: `$rankFusion` (Reciprocal Rank Fusion) e `$scoreFusion` (Relative Score Fusion), já que documentação e materiais de venda do MongoDB apresentam RRF e RSF como as duas abordagens de hybrid search nativo. O cluster usado está na versão mais recente do Atlas, com suporte a ambos os stages. A aplicação já tinha `$rankFusion` implementado (`backend/atlas/rank_fusion.py::hybrid_native`) com fallback gracioso para RRF calculado na aplicação quando o stage ou o índice necessário não estão disponíveis — esse é o padrão central do projeto (nunca presumir que um índice/stage existe; introspectar e sinalizar).
 
 ## Decisão
-Implementar `hybrid_score_fusion()` (`backend/atlas.py:888`) espelhando o mesmo padrão de degradação graciosa de `hybrid_native()`, e manter `$rankFusion` como a opção recomendada por padrão na UI. `$scoreFusion` fica disponível como terceiro modo ("$scoreFusion (RSF)") para fins didáticos.
+Implementar `hybrid_score_fusion()` (`backend/atlas/score_fusion.py`) espelhando o mesmo padrão de degradação graciosa de `hybrid_native()`, e manter `$rankFusion` como a opção recomendada por padrão na UI. `$scoreFusion` fica disponível como terceiro modo ("$scoreFusion (RSF)") para fins didáticos.
 
 ## ⚠️ Correção de causa raiz (2026-09-08)
 A versão original deste ADR (2026-09-07) atribuiu o colapso de score do `$scoreFusion` a uma **limitação do cluster/Atlas**. Investigação posterior (sessão de debug estruturado, ver `docs/screenshots/hybrid-rankfusion-residual.png` e `docs/screenshots/hybrid-scorefusion.png`) mostrou que essa conclusão estava **errada**: o colapso era causado pelo **dado sintético**, não pelo Atlas.

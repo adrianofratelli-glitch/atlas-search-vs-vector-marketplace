@@ -18,7 +18,7 @@ Medido direto no cluster (banco da demo, só leitura):
 Não era dado sintético a corrigir nem peso a ajustar: o sub-pipeline lexical não tinha ordem total.
 
 ## Decisão
-O `$search` do sub-pipeline `textual` de `hybrid_native()` passa a ter `sort: {score: {$meta: "searchScore", order: -1}, produto_id: 1}` (`RANK_FUSION_LEXICAL_SORT`, `backend/atlas.py`). A relevância continua sendo o critério principal; `produto_id` (UUID único, mapeado como `token` em `produtos_vector_search`, portanto ordenável no mongot) só desempata. O rank volta a ser posicional (1..N), igual ao RRF da aplicação. A tese da PoV fica de pé: lexical e vetorial no mesmo aggregation, fusão no servidor, sem pipeline paralelo.
+O `$search` do sub-pipeline `textual` de `hybrid_native()` passa a ter `sort: {score: {$meta: "searchScore", order: -1}, produto_id: 1}` (`RANK_FUSION_LEXICAL_SORT`, `backend/atlas/rank_fusion.py`). A relevância continua sendo o critério principal; `produto_id` (UUID único, mapeado como `token` em `produtos_vector_search`, portanto ordenável no mongot) só desempata. O rank volta a ser posicional (1..N), igual ao RRF da aplicação. A tese da PoV fica de pé: lexical e vetorial no mesmo aggregation, fusão no servidor, sem pipeline paralelo.
 
 Degradação graciosa: `rank_fusion_tiebreak_supported()` lê a definição do índice via `$listSearchIndexes`. Se `produto_id` não estiver como `token`, o pipeline roda sem `sort` (o `$search` falharia com "not indexed as sortable") e a resposta traz `degraded_reason`, que a aba Híbrida mostra em banner. O `pipeline` devolvido continua sendo o objeto executado.
 

@@ -92,7 +92,7 @@ def _pipe_produtos_por_faixa_preco(categoria: str, preco_min: float, preco_max: 
     ]
 
 def _index_ready(collection: str, name: str | None = None, vector: bool = False) -> bool:
-    """Mirrors atlas.py's index-gating for the UI tabs — the agent's tools
+    """Mirrors the atlas package's index-gating for the UI tabs — the agent's tools
     must degrade the same way instead of throwing a raw PyMongo error at the
     LLM when an index is missing, building, or the cluster is unreachable."""
     for ix in get_search_indexes(collection):

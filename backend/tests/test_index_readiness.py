@@ -63,8 +63,8 @@ class SearchIndexesUsed(unittest.TestCase):
 
     def test_real_builders_are_covered(self):
         h = None
-        with mock.patch.object(atlas, "get_search_indexes", return_value=[READY_LEXICAL, READY_VECTOR]), \
-                mock.patch.object(atlas, "safe_aggregate", return_value=([], None)):
+        with mock.patch.object(atlas.indices, "get_search_indexes", return_value=[READY_LEXICAL, READY_VECTOR]), \
+                mock.patch.object(atlas.conexao, "safe_aggregate", return_value=([], None)):
             h = atlas.hybrid_native("fone")
         self.assertEqual(atlas.search_indexes_used(h["pipeline"]),
                          ["produtos_vector_search", "produtos_vector"])
@@ -87,13 +87,13 @@ class SafeAggregateGate(unittest.TestCase):
         self.addCleanup(atlas.invalidate_index_cache)
         # Re-read window 0: every negative/empty answer re-lists (the window
         # itself is covered by RecheckWindow below).
-        patcher = mock.patch.object(atlas, "_INDEX_RECHECK_TTL", 0)
+        patcher = mock.patch.object(atlas.indices, "_INDEX_RECHECK_TTL", 0)
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def test_pending_index_is_an_error_not_an_empty_list(self):
         db, calls = fake_db([[PENDING_VECTOR], [PENDING_VECTOR]], [])
-        with mock.patch.object(atlas, "db", db):
+        with mock.patch.object(atlas.conexao, "db", db):
             res, err = atlas.safe_aggregate("produtos_vector", VECTOR_PIPE)
         self.assertIsNone(res)
         self.assertIn("PENDING", err)
@@ -102,28 +102,28 @@ class SafeAggregateGate(unittest.TestCase):
 
     def test_stale_negative_cache_does_not_block_a_ready_index(self):
         db, calls = fake_db([[PENDING_VECTOR], [READY_VECTOR]], [[{"nome": "x"}]])
-        with mock.patch.object(atlas, "db", db):
+        with mock.patch.object(atlas.conexao, "db", db):
             res, err = atlas.safe_aggregate("produtos_vector", VECTOR_PIPE)
         self.assertEqual(res, [{"nome": "x"}])
         self.assertIsNone(err)
 
     def test_index_dropped_after_cache_detected_on_empty_answer(self):
         db, calls = fake_db([[READY_VECTOR], []], [[]])
-        with mock.patch.object(atlas, "db", db):
+        with mock.patch.object(atlas.conexao, "db", db):
             res, err = atlas.safe_aggregate("produtos_vector", VECTOR_PIPE)
         self.assertIsNone(res)
         self.assertIn("produtos_vector não existe", err)
 
     def test_genuinely_empty_answer_with_ready_index_stays_empty(self):
         db, calls = fake_db([[READY_VECTOR], [READY_VECTOR]], [[]])
-        with mock.patch.object(atlas, "db", db):
+        with mock.patch.object(atlas.conexao, "db", db):
             res, err = atlas.safe_aggregate("produtos_vector", VECTOR_PIPE)
         self.assertEqual(res, [])
         self.assertIsNone(err)
 
     def test_listing_failure_fails_open(self):
         db, calls = fake_db([RuntimeError("no $listSearchIndexes")], [[{"nome": "x"}]])
-        with mock.patch.object(atlas, "db", db):
+        with mock.patch.object(atlas.conexao, "db", db):
             res, err = atlas.safe_aggregate("produtos_vector", VECTOR_PIPE)
         self.assertEqual(res, [{"nome": "x"}])
         self.assertIsNone(err)
@@ -131,7 +131,7 @@ class SafeAggregateGate(unittest.TestCase):
 
     def test_pipeline_without_search_stage_skips_listing(self):
         db, calls = fake_db([], [[]])
-        with mock.patch.object(atlas, "db", db):
+        with mock.patch.object(atlas.conexao, "db", db):
             res, err = atlas.safe_aggregate("produtos", [{"$match": {"x": 1}}])
         self.assertEqual((res, err), ([], None))
         self.assertEqual(calls["list"], 0)
@@ -147,7 +147,7 @@ class RecheckWindow(unittest.TestCase):
 
     def test_empty_answers_within_window_list_once(self):
         db, calls = fake_db([[READY_VECTOR]], [[], [], []])
-        with mock.patch.object(atlas, "db", db):
+        with mock.patch.object(atlas.conexao, "db", db):
             for _ in range(3):
                 self.assertEqual(atlas.safe_aggregate("produtos_vector", VECTOR_PIPE), ([], None))
         self.assertEqual(calls["list"], 1)
@@ -156,7 +156,7 @@ class RecheckWindow(unittest.TestCase):
     def test_empty_answer_after_window_relists(self):
         db, calls = fake_db([[READY_VECTOR], [READY_VECTOR]], [[]])
         clock = iter([1000.0, 1000.0 + atlas._INDEX_RECHECK_TTL + 1])
-        with mock.patch.object(atlas, "db", db), \
+        with mock.patch.object(atlas.conexao, "db", db), \
                 mock.patch.object(atlas.time, "time", side_effect=lambda: next(clock)):
             self.assertEqual(atlas.safe_aggregate("produtos_vector", VECTOR_PIPE), ([], None))
         self.assertEqual(calls["list"], 2)
@@ -168,8 +168,8 @@ class CompareSurfacesTheGap(unittest.TestCase):
             if "$vectorSearch" in pipe[0]:
                 return None, atlas.index_unavailable_reason(coll, ["produtos_vector"], [PENDING_VECTOR])
             return [{"produto_id": "1", "nome": "a"}], None
-        with mock.patch.object(atlas, "get_search_indexes", return_value=[READY_LEXICAL, PENDING_VECTOR]), \
-                mock.patch.object(atlas, "safe_aggregate", side_effect=fake):
+        with mock.patch.object(atlas.indices, "get_search_indexes", return_value=[READY_LEXICAL, PENDING_VECTOR]), \
+                mock.patch.object(atlas.conexao, "safe_aggregate", side_effect=fake):
             out = atlas.compare_search_vector("fone", mode="compound")
         self.assertIsNotNone(out["degraded"])
         self.assertIn("PENDING", out["degraded"]["vector"])
@@ -179,8 +179,8 @@ class CompareSurfacesTheGap(unittest.TestCase):
 class FusionFallbackReason(unittest.TestCase):
     def test_lexical_index_building_is_named(self):
         building = {**READY_LEXICAL, "status": "BUILDING", "queryable": False}
-        with mock.patch.object(atlas, "get_search_indexes", return_value=[building, READY_VECTOR]), \
-                mock.patch.object(atlas, "hybrid_rrf", return_value={"fused": [], "counts": {}}):
+        with mock.patch.object(atlas.indices, "get_search_indexes", return_value=[building, READY_VECTOR]), \
+                mock.patch.object(atlas.comparacao, "hybrid_rrf", return_value={"fused": [], "counts": {}}):
             out = atlas.hybrid_native("fone")
         self.assertFalse(out["native"])
         self.assertIn("BUILDING", out["reason"])
@@ -189,9 +189,9 @@ class FusionFallbackReason(unittest.TestCase):
     def test_index_error_passes_through_with_fallback_error(self):
         err = atlas.index_unavailable_reason("produtos_vector", ["produtos_vector"], [PENDING_VECTOR])
         fb = {"error": "busca vetorial: " + err, "fused": [], "counts": {}}
-        with mock.patch.object(atlas, "get_search_indexes", return_value=[READY_LEXICAL, PENDING_VECTOR]), \
-                mock.patch.object(atlas, "safe_aggregate", return_value=(None, err)), \
-                mock.patch.object(atlas, "hybrid_rrf", return_value=fb):
+        with mock.patch.object(atlas.indices, "get_search_indexes", return_value=[READY_LEXICAL, PENDING_VECTOR]), \
+                mock.patch.object(atlas.conexao, "safe_aggregate", return_value=(None, err)), \
+                mock.patch.object(atlas.comparacao, "hybrid_rrf", return_value=fb):
             for fn in (atlas.hybrid_native, atlas.hybrid_score_fusion):
                 out = fn("fone")
                 self.assertFalse(out["native"])
