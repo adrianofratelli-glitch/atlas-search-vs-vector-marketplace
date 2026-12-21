@@ -49,9 +49,11 @@ export function MqlBlock({ pipeline, collection }) {
   const [copied, setCopied] = useState(false);
   const copy = (e) => {
     e.preventDefault(); // don't toggle the <details>
-    navigator.clipboard.writeText(JSON.stringify(pipeline, null, 2));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
+    // Sem permissão ou fora de contexto seguro a cópia falha: não anunciar "copiado".
+    navigator.clipboard?.writeText(JSON.stringify(pipeline, null, 2)).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    }, () => setCopied(false));
   };
   return (
     <details style={{ marginTop: 14, background: T.surface, border: `1px solid ${T.border}`, borderRadius: 12 }}>

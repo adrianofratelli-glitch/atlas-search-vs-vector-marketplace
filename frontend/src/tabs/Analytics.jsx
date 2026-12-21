@@ -89,7 +89,7 @@ export default function Analytics() {
       </Body>
 
       {/* Overview KPIs */}
-      <div style={{ display: "flex", gap: 14, margin: "14px 0 22px" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 14, margin: "14px 0 22px" }}>
         {[
           ["Preço médio", fmtBRL(data.geral?.preco_medio), T.green],
           ["Desconto médio", `${data.geral?.desconto_medio || 0}%`, T.yellow],
