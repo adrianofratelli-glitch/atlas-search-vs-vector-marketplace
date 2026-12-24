@@ -68,15 +68,9 @@ def rank_fusion_tiebreak_supported(search_index: str) -> bool:
 RERANK_MODEL = os.getenv("RERANK_MODEL", "rerank-2.5")
 
 
-def rerank_query_text(query: str) -> str | None:
-    """Text sent to the Voyage reranker: same mask as the embedding leg
-    (embed_query_text). None when the mask failed: the caller skips $rerank."""
-    return vizinhos.embed_query_text(query)
-
-
 def rerank_stages(query: str, num_docs: int) -> list:
     """$rerank after the fusion (pure; `query` must already be masked, see
-    rerank_query_text). $rerank replaces $meta "score", so the RRF score and
+    vizinhos.embed_query_text). $rerank replaces $meta "score", so the RRF score and
     its scoreDetails are kept in fields first."""
     return [
         {"$addFields": {"rrf_score": {"$meta": "score"}, "rrf_details": {"$meta": "scoreDetails"}}},

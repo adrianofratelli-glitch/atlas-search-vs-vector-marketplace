@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Remove código sem uso: `rerank_query_text`. Sem mudança de comportamento.
 - Máscara mínima de PII (clone sem a `pov-shared`) cobre também CNPJ e celular; antes só e-mail e CPF.
 - UI: KPIs da aba Analytics quebram linha em 360 px; o botão "copiar" do MQL só anuncia "copiado" quando a cópia aconteceu (sem permissão, gerava erro não tratado).
 - Refatoração: `backend/atlas.py` (1.281 linhas) virou o pacote `backend/atlas/` com nove submódulos (`conexao`, `indices`, `analitica`, `vizinhos`, `avaliacoes`, `busca_lexical`, `comparacao`, `rank_fusion`, `score_fusion`), todos abaixo de 220 linhas. `import atlas` e a leitura `atlas.X` seguem iguais e o OpenAPI é idêntico byte a byte; atribuir no pacote levanta erro apontando o dono, então os testes e o `eval/run_quality.py --sem-mascara` trocam no submódulo dono. `conexao.py` carrega o `.env` da raiz dois níveis acima. Validado no cluster: unittest 123, E2E 23/23 (agente e RAG via Grove), eval de qualidade igual à última execução boa (híbrido recall@5 0,9231, MRR 0,8462) e bench da tese com frescor.

@@ -22,7 +22,7 @@ _DONO = {
     **dict.fromkeys(('_FALLBACK_TTL', '_REVIEWED_TTL', '_fallback_cache', '_get_reviewed', '_reviewed_cache', 'get_product_and_reviews'), 'avaliacoes'),
     **dict.fromkeys(('_apply_search_filters', '_business_score', 'atlas_search', 'build_filters', 'build_search_op', 'build_search_pipeline', 'search_facets'), 'busca_lexical'),
     **dict.fromkeys(('_fusion_fallback_reason', '_rrf_fuse', 'compare_search_vector', 'hybrid_rrf'), 'comparacao'),
-    **dict.fromkeys(('RANK_FUSION_LEXICAL_SORT', 'RANK_FUSION_TIES_REASON', 'RERANK_MODEL', '_parse_rank_fusion_details', 'hybrid_native', 'rank_fusion_tiebreak_supported', 'rerank_query_text', 'rerank_stages'), 'rank_fusion'),
+    **dict.fromkeys(('RANK_FUSION_LEXICAL_SORT', 'RANK_FUSION_TIES_REASON', 'RERANK_MODEL', '_parse_rank_fusion_details', 'hybrid_native', 'rank_fusion_tiebreak_supported', 'rerank_stages'), 'rank_fusion'),
     **dict.fromkeys(('_parse_score_fusion_details', 'hybrid_score_fusion'), 'score_fusion'),
 }
 
