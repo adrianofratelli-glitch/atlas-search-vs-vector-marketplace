@@ -253,5 +253,14 @@ class AgentSemanticTool(unittest.TestCase):
         agg.assert_not_called()
 
 
+class FallbackMask(unittest.TestCase):
+    def test_clone_without_pov_shared_masks_the_basic_identifiers(self):
+        self.addCleanup(llm_gateway._mask_fn.cache_clear)
+        with mock.patch.dict("sys.modules", {"guardrails": None}):
+            llm_gateway._mask_fn.cache_clear()
+            out = llm_gateway.mask_pii("fone 529.982.247-25 a@b.com (11) 98765-4321 11.222.333/0001-81 até R$ 1500")
+        self.assertEqual(out, "fone <CPF> <EMAIL> <TELEFONE> <CNPJ> até R$ 1500")
+
+
 if __name__ == "__main__":
     unittest.main()

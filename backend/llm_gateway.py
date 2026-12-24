@@ -129,7 +129,9 @@ def _mask_fn():
         import re
         email = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
         cpf = re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b")
-        return lambda text: cpf.sub("<CPF>", email.sub("<EMAIL>", text))
+        cnpj = re.compile(r"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}\b")
+        phone = re.compile(r"(?<!\d)(?:\+?55\s?)?\(?\d{2}\)?\s?9\d{4}[-\s]?\d{4}(?!\d)")
+        return lambda text: phone.sub("<TELEFONE>", cpf.sub("<CPF>", cnpj.sub("<CNPJ>", email.sub("<EMAIL>", text))))
 
 
 MASK_FAILED = "<texto omitido>"
